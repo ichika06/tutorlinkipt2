@@ -14,6 +14,7 @@ import {
 import { doc, setDoc, onSnapshot, deleteDoc, collection, query, where, getDocs, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import ChatLayout from "@/components/ChatLayout";
+import GradeManagement from "@/components/GradeManagement";
 import { motion, AnimatePresence } from "framer-motion";
 import { Send, Loader2, CheckCheck, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,8 @@ export default function ChatPage() {
   const typingTimeoutRef = useRef(null);
 
   const [isChatActive, setIsChatActive] = useState(true);
+  const [gradeManagementOpen, setGradeManagementOpen] = useState(false);
+  const [selectedAssignmentForGrading, setSelectedAssignmentForGrading] = useState(null);
 
   useEffect(() => {
     if (user && studentId) {
@@ -290,6 +293,17 @@ export default function ChatPage() {
     }
   };
 
+  const handleGradeAssignment = (assignment) => {
+    setSelectedAssignmentForGrading(assignment);
+    setGradeManagementOpen(true);
+  };
+
+  const handleGradeUpdated = () => {
+    setGradeManagementOpen(false);
+    setSelectedAssignmentForGrading(null);
+    // The ChatLayout component will handle reloading assignments
+  };
+
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center">Loading chat...</div>;
   }
@@ -309,7 +323,11 @@ export default function ChatPage() {
     <div className="min-h-screen bg-gray-50">
       <NavHeader title={`Chat with ${user.role === "tutor" ? "Student" : "Tutor"}`} showBranding={true} />
 
-      <ChatLayout>
+      <ChatLayout 
+        currentUserId={user.uid} 
+        otherUserId={studentId}
+        onGradeAssignment={user.role === "tutor" ? handleGradeAssignment : undefined}
+      >
         <div className="flex flex-col h-screen max-h-screen">
           <h2 className="text-xl font-semibold text-gray-900 mb-2">
             {`Chat with ${user.role === "tutor" ? "Student" : "Tutor"}`}
@@ -337,7 +355,7 @@ export default function ChatPage() {
                   <p className="text-sm">{message.message}</p>
                   <div className="flex items-center justify-between mt-1">
                     <p className="text-xs opacity-70">
-                      {new Date(message.timestamp?.toDate?.() || message.timestamp).toLocaleTimeString()}
+                      {message.timestamp ? new Date(message.timestamp?.toDate?.() || message.timestamp).toLocaleTimeString() : ''}
                     </p>
                     {message.senderId === user.uid && (
                       <div className="flex items-center ml-2">
@@ -410,6 +428,32 @@ export default function ChatPage() {
         </div>
       </div>
     </ChatLayout>
+
+      {/* Grade Management Modal */}
+      {gradeManagementOpen && selectedAssignmentForGrading && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="p-6">
+              <div className="flex justify-between items-center mb-6">
+                <h2 className="text-2xl font-bold text-gray-900">Grade Assignment</h2>
+                <button
+                  onClick={() => {
+                    setGradeManagementOpen(false);
+                    setSelectedAssignmentForGrading(null);
+                  }}
+                  className="text-gray-400 hover:text-gray-600"
+                >
+                  ✕
+                </button>
+              </div>
+              <GradeManagement
+                assignment={selectedAssignmentForGrading}
+                onGradeUpdated={handleGradeUpdated}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

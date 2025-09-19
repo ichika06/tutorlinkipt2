@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "./AuthContext";
 import { useParams } from "next/navigation";
-import { getStudentAssignments, updateAssignmentStatus, createAssignment } from "../lib/firestore";
+import { getStudentAssignments, updateAssignmentStatus, createAssignment, submitAssignmentAnswer, getAssignmentsByTutorAndStudent } from "../lib/firestore";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { ASSIGNMENT_STATUS } from "../lib/firestore";
@@ -11,14 +11,18 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
-import { CheckCircle, Clock, Play, Search, BookOpen, Plus, X, Loader2 } from "lucide-react";
+import { Badge } from "./ui/badge";
+import { CheckCircle, Clock, Play, Search, BookOpen, Plus, X, Loader2, FileText, Award } from "lucide-react";
 import { searchBooks, formatBookData } from "../lib/googleBooks";
 import BookReader from "./BookReader";
+import AssignmentAnswerModal from "./AssignmentAnswerModal";
+import GradeManagement from "./GradeManagement";
 import {
   ResizablePanelGroup,
   ResizablePanel,
   ResizableHandle,
 } from "./ui/resizable";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 
 export default function ChatLayout({ children }) {
   const { user } = useAuth();
@@ -37,6 +41,11 @@ export default function ChatLayout({ children }) {
   const [creatingAssignment, setCreatingAssignment] = useState(false);
   const [bookReaderOpen, setBookReaderOpen] = useState(false);
   const [selectedBookForReading, setSelectedBookForReading] = useState(null);
+  const [answerModalOpen, setAnswerModalOpen] = useState(false);
+  const [selectedAssignmentForAnswer, setSelectedAssignmentForAnswer] = useState(null);
+  const [submittingAnswer, setSubmittingAnswer] = useState(false);
+  const [gradeModalOpen, setGradeModalOpen] = useState(false);
+  const [selectedAssignmentForGrading, setSelectedAssignmentForGrading] = useState(null);
 
   useEffect(() => {
     if (user && studentId) {
@@ -61,14 +70,16 @@ export default function ChatLayout({ children }) {
       const targetStudentId = user.role === "student" ? user.uid : studentId;
       console.log("💬 ChatLayout loading assignments for student:", targetStudentId, "(user role:", user.role + ")");
 
-      // Set up real-time listener for assignments
+      // Set up real-time listener for assignments - FILTERED BY CURRENT CHAT TEACHER
       let assignmentsQuery;
 
       if (user.role === "student") {
-        // Students see all their assignments
+        // Students see assignments from the current tutor they're chatting with
+        console.log("🔒 STUDENT FILTER: Only showing assignments from tutor", studentId);
         assignmentsQuery = query(
           collection(db, "assignments"),
-          where("studentId", "==", targetStudentId)
+          where("studentId", "==", targetStudentId),
+          where("tutorId", "==", studentId) // Filter by current chat tutor
         );
       } else if (user.role === "tutor") {
         // Tutors only see assignments they created for this student
@@ -83,7 +94,7 @@ export default function ChatLayout({ children }) {
       const unsubscribe = onSnapshot(assignmentsQuery, (querySnapshot) => {
         const assignmentsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
-        console.log("💬 ChatLayout received", assignmentsData.length, "assignments for student", targetStudentId);
+        console.log("💬 ChatLayout received", assignmentsData.length, "assignments for student", targetStudentId, "from current chat teacher");
 
         // Additional security check for tutors
         if (user.role === "tutor") {
@@ -93,10 +104,18 @@ export default function ChatLayout({ children }) {
           }
         }
 
+        // For students, verify assignments are from the current chat tutor
+        if (user.role === "student") {
+          const wrongTutorAssignments = assignmentsData.filter(assignment => assignment.tutorId !== studentId);
+          if (wrongTutorAssignments.length > 0) {
+            console.warn("🚨 FILTER ALERT: Student received", wrongTutorAssignments.length, "assignments from wrong tutor!");
+          }
+        }
+
         // Sort by createdAt in descending order (most recent first)
         assignmentsData.sort((a, b) => {
-          const aTime = a.createdAt?.toDate?.() || new Date(a.createdAt);
-          const bTime = b.createdAt?.toDate?.() || new Date(b.createdAt);
+          const aTime = a.createdAt ? (a.createdAt?.toDate?.() || new Date(a.createdAt)) : new Date(0);
+          const bTime = b.createdAt ? (b.createdAt?.toDate?.() || new Date(b.createdAt)) : new Date(0);
           return bTime - aTime;
         });
 
@@ -191,6 +210,67 @@ export default function ChatLayout({ children }) {
   const handleReadBook = (book) => {
     setSelectedBookForReading(book);
     setBookReaderOpen(true);
+  };
+
+  const handleAnswerAssignment = (assignment) => {
+    setSelectedAssignmentForAnswer(assignment);
+    setAnswerModalOpen(true);
+  };
+
+  const handleGradeAssignment = (assignment) => {
+    setSelectedAssignmentForGrading(assignment);
+    setGradeModalOpen(true);
+  };
+
+  const handleGradeUpdated = () => {
+    setGradeModalOpen(false);
+    setSelectedAssignmentForGrading(null);
+    // Real-time listener will automatically update the assignment
+  };
+
+  const handleSubmitAnswer = async (answerData) => {
+    try {
+      setSubmittingAnswer(true);
+      await submitAssignmentAnswer(selectedAssignmentForAnswer.id, answerData);
+      setAnswerModalOpen(false);
+      setSelectedAssignmentForAnswer(null);
+      // Real-time listener will automatically update the assignment
+    } catch (error) {
+      console.error("Error submitting assignment answer:", error);
+      alert("Failed to submit answer. Please try again.");
+    } finally {
+      setSubmittingAnswer(false);
+    }
+  };
+
+  const getStatusColor = (status) => {
+    switch (status) {
+      case ASSIGNMENT_STATUS.COMPLETED:
+        return "bg-green-100 text-green-800";
+      case ASSIGNMENT_STATUS.IN_PROGRESS:
+        return "bg-blue-100 text-blue-800";
+      case ASSIGNMENT_STATUS.ASSIGNED:
+        return "bg-yellow-100 text-yellow-800";
+      case ASSIGNMENT_STATUS.GRADED:
+        return "bg-purple-100 text-purple-800";
+      default:
+        return "bg-gray-100 text-gray-800";
+    }
+  };
+
+  const getStatusIcon = (status) => {
+    switch (status) {
+      case ASSIGNMENT_STATUS.COMPLETED:
+        return <CheckCircle className="w-3 h-3" />;
+      case ASSIGNMENT_STATUS.IN_PROGRESS:
+        return <Clock className="w-3 h-3" />;
+      case ASSIGNMENT_STATUS.ASSIGNED:
+        return <Play className="w-3 h-3" />;
+      case ASSIGNMENT_STATUS.GRADED:
+        return <Award className="w-3 h-3" />;
+      default:
+        return <FileText className="w-3 h-3" />;
+    }
   };
 
   return (
@@ -388,7 +468,8 @@ export default function ChatLayout({ children }) {
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -20 }}
                             transition={{ duration: 0.3 }}
-                            className="border rounded-lg p-3"
+                            className="border rounded-lg p-3 cursor-pointer hover:shadow-md transition-shadow"
+                            onClick={() => handleGradeAssignment(assignment)}
                           >
                             <h3 className="font-semibold text-sm text-gray-900 mb-2">
                               {assignment.title}
@@ -444,9 +525,13 @@ export default function ChatLayout({ children }) {
                             </div>
 
                             <div className="flex space-x-1">
+                              
                               {assignment.status !== ASSIGNMENT_STATUS.IN_PROGRESS && (
                                 <Button
-                                  onClick={() => handleStatusChange(assignment.id, ASSIGNMENT_STATUS.IN_PROGRESS)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleStatusChange(assignment.id, ASSIGNMENT_STATUS.IN_PROGRESS);
+                                  }}
                                   size="sm"
                                   variant="outline"
                                   className="text-xs"
@@ -457,7 +542,10 @@ export default function ChatLayout({ children }) {
                               )}
                               {assignment.status !== ASSIGNMENT_STATUS.COMPLETED && (
                                 <Button
-                                  onClick={() => handleStatusChange(assignment.id, ASSIGNMENT_STATUS.COMPLETED)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleStatusChange(assignment.id, ASSIGNMENT_STATUS.COMPLETED);
+                                  }}
                                   size="sm"
                                   variant="outline"
                                   className="text-xs"
@@ -493,11 +581,19 @@ export default function ChatLayout({ children }) {
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -20 }}
                             transition={{ duration: 0.3 }}
-                            className="border rounded-lg p-3"
+                            className="border rounded-lg p-3 cursor-pointer hover:shadow-md transition-shadow"
+                            onClick={() => handleAnswerAssignment(assignment)}
                           >
-                            <h3 className="font-semibold text-sm text-gray-900 mb-2">
-                              {assignment.title}
-                            </h3>
+                            <div className="flex items-start justify-between mb-2">
+                              <h3 className="font-semibold text-sm text-gray-900">
+                                {assignment.title}
+                              </h3>
+                              <Badge className={`flex items-center gap-1 ${getStatusColor(assignment.status)}`}>
+                                {getStatusIcon(assignment.status)}
+                                {assignment.status.replace("_", " ")}
+                              </Badge>
+                            </div>
+                            
                             <p className="text-xs text-gray-600 mb-3">
                               {assignment.description}
                             </p>
@@ -519,7 +615,10 @@ export default function ChatLayout({ children }) {
                                       by {assignment.bookData.authors?.join(", ") || "Unknown Author"}
                                     </p>
                                     <button
-                                      onClick={() => handleReadBook(assignment.bookData)}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleReadBook(assignment.bookData);
+                                      }}
                                       className="inline-flex items-center px-2 py-1 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 transition-colors"
                                     >
                                       📖 Read
@@ -529,23 +628,33 @@ export default function ChatLayout({ children }) {
                               </div>
                             )}
 
-                            <div className="flex items-center justify-between">
-                              <span className={`text-xs px-2 py-1 rounded flex items-center gap-1 ${
-                                assignment.status === ASSIGNMENT_STATUS.COMPLETED
-                                  ? "bg-green-100 text-green-800"
-                                  : assignment.status === ASSIGNMENT_STATUS.IN_PROGRESS
-                                  ? "bg-yellow-100 text-yellow-800"
-                                  : "bg-gray-100 text-gray-800"
-                              }`}>
-                                {assignment.status === ASSIGNMENT_STATUS.COMPLETED ? (
-                                  <CheckCircle className="w-3 h-3" />
-                                ) : assignment.status === ASSIGNMENT_STATUS.IN_PROGRESS ? (
-                                  <Clock className="w-3 h-3" />
-                                ) : (
-                                  <Play className="w-3 h-3" />
+                            {/* Student Answer Status */}
+                            {assignment.studentAnswer && (
+                              <div className="bg-green-50 border border-green-200 rounded-lg p-2 mb-2">
+                                <p className="text-xs text-green-700 font-medium">✓ Answer Submitted</p>
+                                {assignment.studentAnswer.submittedAt && (
+                                  <p className="text-xs text-green-600">
+                                    {new Date(assignment.studentAnswer.submittedAt.toDate?.() || assignment.studentAnswer.submittedAt).toLocaleString()}
+                                  </p>
                                 )}
-                                {assignment.status.replace("_", " ")}
-                              </span>
+                              </div>
+                            )}
+
+                            {/* Grade Display */}
+                            {assignment.grade && (
+                              <div className="bg-purple-50 border border-purple-200 rounded-lg p-2 mb-2">
+                                <div className="flex items-center gap-2">
+                                  <Award className="w-3 h-3 text-purple-600" />
+                                  <span className="text-xs font-medium text-purple-700">Grade: {assignment.grade.value}</span>
+                                </div>
+                                {assignment.grade.feedback && (
+                                  <p className="text-xs text-purple-600 mt-1">{assignment.grade.feedback}</p>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="flex items-center justify-between">
+                              <p className="text-xs text-gray-400">Click to answer</p>
                             </div>
                           </motion.div>
                         ))}
@@ -576,6 +685,45 @@ export default function ChatLayout({ children }) {
           setBookReaderOpen(false);
           setSelectedBookForReading(null);
         }}
+      />
+
+      {/* Assignment Answer Modal */}
+      <AssignmentAnswerModal
+        assignment={selectedAssignmentForAnswer}
+        isOpen={answerModalOpen}
+        onClose={() => {
+          setAnswerModalOpen(false);
+          setSelectedAssignmentForAnswer(null);
+        }}
+        onSubmit={handleSubmitAnswer}
+        submitting={submittingAnswer}
+      />
+
+      {/* Grade Management Modal */}
+      <Dialog open={gradeModalOpen} onOpenChange={setGradeModalOpen}>
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Grade Assignment</DialogTitle>
+          </DialogHeader>
+          {selectedAssignmentForGrading && (
+            <GradeManagement
+              assignment={selectedAssignmentForGrading}
+              onGradeUpdated={handleGradeUpdated}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Assignment Answer Modal */}
+      <AssignmentAnswerModal
+        assignment={selectedAssignmentForAnswer}
+        isOpen={answerModalOpen}
+        onClose={() => {
+          setAnswerModalOpen(false);
+          setSelectedAssignmentForAnswer(null);
+        }}
+        onSubmit={handleSubmitAnswer}
+        isSubmitting={submittingAnswer}
       />
     </div>
   );

@@ -148,7 +148,7 @@ export default function GradeDisplay({ assignment, studentId, compact = false })
               <div className="flex items-center space-x-1">
                 <Calendar className="w-3 h-3" />
                 <span>
-                  {grade.createdAt ? new Date(grade.createdAt.toDate()).toLocaleDateString() : "Graded"}
+                  {grade.createdAt ? new Date(grade.createdAt.toDate ? grade.createdAt.toDate() : grade.createdAt).toLocaleDateString() : "Graded"}
                 </span>
               </div>
             </div>
@@ -188,9 +188,9 @@ export default function GradeDisplay({ assignment, studentId, compact = false })
 
         {/* Grade Details */}
         <div className="text-xs text-gray-500 space-y-1">
-          <p>Graded on: {grade.createdAt ? new Date(grade.createdAt.toDate()).toLocaleString() : "Unknown"}</p>
+          <p>Graded on: {grade.createdAt ? new Date(grade.createdAt.toDate ? grade.createdAt.toDate() : grade.createdAt).toLocaleString() : "Unknown"}</p>
           {grade.updatedAt && grade.updatedAt !== grade.createdAt && (
-            <p>Last updated: {new Date(grade.updatedAt.toDate()).toLocaleString()}</p>
+            <p>Last updated: {new Date(grade.updatedAt.toDate ? grade.updatedAt.toDate() : grade.updatedAt).toLocaleString()}</p>
           )}
         </div>
       </CardContent>

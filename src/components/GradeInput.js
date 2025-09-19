@@ -134,7 +134,7 @@ export default function GradeInput({ assignment, student, isOpen, onClose, onGra
                 {assignment.bookData?.title || "Book assignment"}
               </p>
               <p className="text-xs text-gray-500 mt-1">
-                Due: {assignment.dueDate ? new Date(assignment.dueDate.toDate()).toLocaleDateString() : "No due date"}
+                Due: {assignment.dueDate ? new Date(assignment.dueDate.toDate ? assignment.dueDate.toDate() : assignment.dueDate).toLocaleDateString() : "No due date"}
               </p>
             </div>
           </div>

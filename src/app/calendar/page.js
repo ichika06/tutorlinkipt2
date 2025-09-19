@@ -89,6 +89,7 @@ export default function CalendarPage() {
         return dueDate >= today && dueDate <= nextWeek;
       })
       .sort((a, b) => {
+        if (!a.dueDate || !b.dueDate) return 0;
         const dateA = new Date(a.dueDate.toDate ? a.dueDate.toDate() : a.dueDate);
         const dateB = new Date(b.dueDate.toDate ? b.dueDate.toDate() : b.dueDate);
         return dateA - dateB;
@@ -105,6 +106,7 @@ export default function CalendarPage() {
   };
 
   const formatDate = (date) => {
+    if (!date) return '';
     return new Date(date.toDate ? date.toDate() : date).toLocaleDateString('en-US', {
       weekday: 'long',
       year: 'numeric',

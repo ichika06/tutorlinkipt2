@@ -2,18 +2,20 @@
 
 import { useState, useEffect } from "react";
 import { useAuth } from "../../components/AuthContext";
-import { getActiveTutors, createTutorRequest, getTutorRequests, getStudentRequests, getStudentAssignments, updateAssignmentStatus } from "../../lib/firestore";
+import { getActiveTutors, createTutorRequest, getTutorRequests, getStudentRequests, getStudentAssignments, updateAssignmentStatus, submitAssignmentAnswer } from "../../lib/firestore";
 import { REQUEST_STATUS, ASSIGNMENT_STATUS } from "../../lib/firestore";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { Play, CheckCircle, User, Clock, BookOpen, Calendar } from "lucide-react";
+import { Badge } from "../../components/ui/badge";
+import { Play, CheckCircle, User, Clock, BookOpen, Calendar, FileText, Award } from "lucide-react";
 import BackButton from "../../components/BackButton";
 import NavHeader from "../../components/NavHeader";
 import { Avatar, AvatarFallback, AvatarImage } from "../../components/ui/avatar";
 import BookReader from "../../components/BookReader";
+import AssignmentAnswerModal from "../../components/AssignmentAnswerModal";
 
 export default function StudentHome() {
   console.log("StudentHome component rendered");
@@ -26,6 +28,9 @@ export default function StudentHome() {
   const [assignments, setAssignments] = useState([]);
   const [bookReaderOpen, setBookReaderOpen] = useState(false);
   const [selectedBookForReading, setSelectedBookForReading] = useState(null);
+  const [answerModalOpen, setAnswerModalOpen] = useState(false);
+  const [selectedAssignmentForAnswer, setSelectedAssignmentForAnswer] = useState(null);
+  const [submittingAnswer, setSubmittingAnswer] = useState(false);
 
   useEffect(() => {
     loadTutors();
@@ -68,8 +73,8 @@ export default function StudentHome() {
 
         // Sort by createdAt in descending order (most recent first)
         assignmentsData.sort((a, b) => {
-          const aTime = a.createdAt?.toDate?.() || new Date(a.createdAt);
-          const bTime = b.createdAt?.toDate?.() || new Date(b.createdAt);
+          const aTime = a.createdAt ? (a.createdAt?.toDate?.() || new Date(a.createdAt)) : new Date(0);
+          const bTime = b.createdAt ? (b.createdAt?.toDate?.() || new Date(b.createdAt)) : new Date(0);
           return bTime - aTime;
         });
 
@@ -132,6 +137,56 @@ export default function StudentHome() {
     setBookReaderOpen(true);
   };
 
+  const handleAnswerAssignment = (assignment) => {
+    setSelectedAssignmentForAnswer(assignment);
+    setAnswerModalOpen(true);
+  };
+
+  const handleSubmitAnswer = async (answerData) => {
+    try {
+      setSubmittingAnswer(true);
+      await submitAssignmentAnswer(selectedAssignmentForAnswer.id, answerData);
+      setAnswerModalOpen(false);
+      setSelectedAssignmentForAnswer(null);
+      // Real-time listener will automatically update the assignment status
+    } catch (error) {
+      console.error("Error submitting assignment answer:", error);
+      alert("Failed to submit answer. Please try again.");
+    } finally {
+      setSubmittingAnswer(false);
+    }
+  };
+
+  const getStatusColor = (status) => {
+    switch (status) {
+      case ASSIGNMENT_STATUS.COMPLETED:
+        return "bg-green-100 text-green-800";
+      case ASSIGNMENT_STATUS.IN_PROGRESS:
+        return "bg-blue-100 text-blue-800";
+      case ASSIGNMENT_STATUS.ASSIGNED:
+        return "bg-yellow-100 text-yellow-800";
+      case ASSIGNMENT_STATUS.GRADED:
+        return "bg-purple-100 text-purple-800";
+      default:
+        return "bg-gray-100 text-gray-800";
+    }
+  };
+
+  const getStatusIcon = (status) => {
+    switch (status) {
+      case ASSIGNMENT_STATUS.COMPLETED:
+        return <CheckCircle className="w-4 h-4" />;
+      case ASSIGNMENT_STATUS.IN_PROGRESS:
+        return <Clock className="w-4 h-4" />;
+      case ASSIGNMENT_STATUS.ASSIGNED:
+        return <Play className="w-4 h-4" />;
+      case ASSIGNMENT_STATUS.GRADED:
+        return <Award className="w-4 h-4" />;
+      default:
+        return <FileText className="w-4 h-4" />;
+    }
+  };
+
   if (loading) {
     return <div className="text-center py-8">Loading tutors...</div>;
   }
@@ -160,7 +215,8 @@ export default function StudentHome() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -20 }}
                   transition={{ duration: 0.3 }}
-                  className="border rounded-lg p-4"
+                  className="border rounded-lg p-4 cursor-pointer hover:shadow-md transition-shadow"
+                  onClick={() => handleAnswerAssignment(assignment)}
                 >
                   <div className="flex justify-between items-start mb-3">
                     <div className="flex-1">
@@ -181,7 +237,10 @@ export default function StudentHome() {
                                 by {assignment.bookData.authors?.join(", ") || "Unknown Author"}
                               </p>
                               <button
-                                onClick={() => handleReadBook(assignment.bookData)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleReadBook(assignment.bookData);
+                                }}
                                 className="inline-flex items-center px-2 py-1 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 transition-colors"
                               >
                                 📖 Read Book
@@ -191,41 +250,59 @@ export default function StudentHome() {
                         </div>
                       )}
 
-                      <h3 className="font-semibold text-gray-900">{assignment.title}</h3>
-                      <p className="text-sm text-gray-600 mt-1">{assignment.description}</p>
+                      <h3 className="font-semibold text-gray-900 mb-2">{assignment.title}</h3>
+                      <p className="text-sm text-gray-600 mb-2">{assignment.description}</p>
 
                       {assignment.dueDate && (
-                        <p className="text-sm text-red-600 mt-2 flex items-center gap-1">
+                        <p className="text-sm text-red-600 mb-2 flex items-center gap-1">
                           <Calendar className="w-4 h-4" />
                           Due: {new Date(assignment.dueDate.toDate?.() || assignment.dueDate).toLocaleDateString()}
                         </p>
                       )}
+
+                      {/* Student Answer Status */}
+                      {assignment.studentAnswer && (
+                        <div className="bg-green-50 border border-green-200 rounded-lg p-2 mb-2">
+                          <p className="text-xs text-green-700 font-medium">✓ Answer Submitted</p>
+                          {assignment.studentAnswer.submittedAt && (
+                            <p className="text-xs text-green-600">
+                              {new Date(assignment.studentAnswer.submittedAt.toDate?.() || assignment.studentAnswer.submittedAt).toLocaleString()}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Grade Display */}
+                      {assignment.grade && (
+                        <div className="bg-purple-50 border border-purple-200 rounded-lg p-2 mb-2">
+                          <div className="flex items-center gap-2">
+                            <Award className="w-4 h-4 text-purple-600" />
+                            <span className="text-sm font-medium text-purple-700">Grade: {assignment.grade.value}</span>
+                          </div>
+                          {assignment.grade.feedback && (
+                            <p className="text-xs text-purple-600 mt-1">{assignment.grade.feedback}</p>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="text-right">
-                      <span className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 ${
-                        assignment.status === ASSIGNMENT_STATUS.COMPLETED
-                          ? "bg-green-100 text-green-800"
-                          : assignment.status === ASSIGNMENT_STATUS.IN_PROGRESS
-                          ? "bg-yellow-100 text-yellow-800"
-                          : "bg-blue-100 text-blue-800"
-                      }`}>
-                        {assignment.status === ASSIGNMENT_STATUS.COMPLETED ? (
-                          <CheckCircle className="w-3 h-3" />
-                        ) : assignment.status === ASSIGNMENT_STATUS.IN_PROGRESS ? (
-                          <Clock className="w-3 h-3" />
-                        ) : (
-                          <Play className="w-3 h-3" />
-                        )}
+                    
+                    <div className="text-right ml-4">
+                      <Badge className={`flex items-center gap-1 ${getStatusColor(assignment.status)}`}>
+                        {getStatusIcon(assignment.status)}
                         {assignment.status.replace("_", " ")}
-                      </span>
+                      </Badge>
                     </div>
                   </div>
 
-                  {assignment.status !== ASSIGNMENT_STATUS.COMPLETED && (
-                    <div className="flex space-x-2 mt-3">
-                      {assignment.status === ASSIGNMENT_STATUS.ASSIGNED && (
+                  <div className="flex items-center justify-between pt-2 border-t border-gray-100">
+                    <p className="text-xs text-gray-500">Click to answer assignment</p>
+                    <div className="flex space-x-2">
+                      {assignment.status !== ASSIGNMENT_STATUS.COMPLETED && !assignment.studentAnswer && (
                         <Button
-                          onClick={() => handleAssignmentStatusUpdate(assignment.id, ASSIGNMENT_STATUS.IN_PROGRESS)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAssignmentStatusUpdate(assignment.id, ASSIGNMENT_STATUS.IN_PROGRESS);
+                          }}
                           size="sm"
                           variant="outline"
                         >
@@ -233,18 +310,8 @@ export default function StudentHome() {
                           Start Working
                         </Button>
                       )}
-                      {assignment.status === ASSIGNMENT_STATUS.IN_PROGRESS && (
-                        <Button
-                          onClick={() => handleAssignmentStatusUpdate(assignment.id, ASSIGNMENT_STATUS.COMPLETED)}
-                          size="sm"
-                          variant="outline"
-                        >
-                          <CheckCircle className="w-4 h-4 mr-1" />
-                          Mark Complete
-                        </Button>
-                      )}
                     </div>
-                  )}
+                  </div>
                 </motion.div>
               ))}
             </AnimatePresence>
@@ -345,6 +412,18 @@ export default function StudentHome() {
           setBookReaderOpen(false);
           setSelectedBookForReading(null);
         }}
+      />
+
+      {/* Assignment Answer Modal */}
+      <AssignmentAnswerModal
+        assignment={selectedAssignmentForAnswer}
+        isOpen={answerModalOpen}
+        onClose={() => {
+          setAnswerModalOpen(false);
+          setSelectedAssignmentForAnswer(null);
+        }}
+        onSubmit={handleSubmitAnswer}
+        isSubmitting={submittingAnswer}
       />
     </div>
   );

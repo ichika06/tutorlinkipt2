@@ -154,10 +154,10 @@ function SortableAssignment({ assignment, user, onStatusChange, onEdit, onDelete
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-gray-500 mb-3">
             {assignment.dueDate && (
               <div className="flex items-center">
-                <Calendar className="w-3 h-3 mr-1" />
+                <Calendar className="w-3 h-3" />
                 <span>Due: {new Date(assignment.dueDate.toDate ? assignment.dueDate.toDate() : assignment.dueDate).toLocaleDateString()}</span>
               </div>
-      )}
+            )}
           </div>
 
           {/* Action Buttons */}
@@ -375,7 +375,7 @@ export default function AssignmentsPage() {
       <div className="max-w-7xl mx-auto py-8 px-4">
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-gray-900 mb-2">Assignments & Tasks</h1>
-          <p className="text-gray-600">Manage and organize your assignments with drag-and-drop functionality</p>
+          <p className="text-gray-600">Manage and organize assignments</p>
         </div>
 
         {/* Stats Cards */}

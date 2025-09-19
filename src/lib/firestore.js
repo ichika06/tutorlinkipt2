@@ -241,6 +241,63 @@ export const updateAssignmentStatus = async (assignmentId, status) => {
   return await updateDoc(docRef, { status, updatedAt: new Date() });
 };
 
+// Assignment answer operations
+export const submitAssignmentAnswer = async (assignmentId, answerData) => {
+  try {
+    const docRef = doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId);
+    await updateDoc(docRef, {
+      studentAnswer: answerData,
+      status: ASSIGNMENT_STATUS.COMPLETED,
+      updatedAt: new Date()
+    });
+    console.log("📝 Assignment answer submitted for assignment:", assignmentId);
+    return true;
+  } catch (error) {
+    console.error("Error submitting assignment answer:", error);
+    throw error;
+  }
+};
+
+export const getAssignmentWithAnswer = async (assignmentId) => {
+  try {
+    const docRef = doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId);
+    const docSnap = await getDoc(docRef);
+    
+    if (docSnap.exists()) {
+      return { id: docSnap.id, ...docSnap.data() };
+    } else {
+      console.log("Assignment not found:", assignmentId);
+      return null;
+    }
+  } catch (error) {
+    console.error("Error getting assignment with answer:", error);
+    throw error;
+  }
+};
+
+export const getAssignmentsByTutorAndStudent = async (tutorId, studentId) => {
+  try {
+    const q = query(
+      collection(db, COLLECTIONS.ASSIGNMENTS),
+      where("tutorId", "==", tutorId),
+      where("studentId", "==", studentId)
+    );
+    
+    const querySnapshot = await getDocs(q);
+    const assignments = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    
+    // Sort by createdAt in descending order (most recent first)
+    return assignments.sort((a, b) => {
+      const aTime = a.createdAt?.toDate?.() || new Date(a.createdAt);
+      const bTime = b.createdAt?.toDate?.() || new Date(b.createdAt);
+      return bTime - aTime;
+    });
+  } catch (error) {
+    console.error("Error getting assignments by tutor and student:", error);
+    throw error;
+  }
+};
+
 // Chat operations
 export const createChatSession = async (studentId, tutorId) => {
   return await addDoc(collection(db, COLLECTIONS.CHATS), {
@@ -462,24 +519,53 @@ export const markMessagesAsRead = async (chatId, userId) => {
   }
 };
 
-// Grade operations
+// Assignment grade operations (grades stored directly in assignment)
+export const gradeAssignment = async (assignmentId, gradeData) => {
+  try {
+    const docRef = doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId);
+    await updateDoc(docRef, {
+      grade: {
+        ...gradeData,
+        gradedAt: new Date()
+      },
+      status: ASSIGNMENT_STATUS.GRADED,
+      updatedAt: new Date()
+    });
+    console.log("📝 Assignment graded:", assignmentId);
+    return true;
+  } catch (error) {
+    console.error("Error grading assignment:", error);
+    throw error;
+  }
+};
+
+export const updateAssignmentGrade = async (assignmentId, gradeData) => {
+  try {
+    const docRef = doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId);
+    await updateDoc(docRef, {
+      grade: {
+        ...gradeData,
+        updatedAt: new Date()
+      },
+      updatedAt: new Date()
+    });
+    console.log("📝 Assignment grade updated:", assignmentId);
+    return true;
+  } catch (error) {
+    console.error("Error updating assignment grade:", error);
+    throw error;
+  }
+};
+
+// Legacy grade operations (for backward compatibility)
 export const createGrade = async (assignmentId, studentId, tutorId, gradeData) => {
   try {
-    const gradeDoc = {
-      assignmentId,
-      studentId,
-      tutorId,
+    // Store grade directly in assignment instead of separate collection
+    return await gradeAssignment(assignmentId, {
       ...gradeData,
-      createdAt: new Date(),
-      updatedAt: new Date()
-    };
-
-    const docRef = await addDoc(collection(db, COLLECTIONS.GRADES), gradeDoc);
-
-    // Update assignment status to graded
-    await updateAssignmentStatus(assignmentId, ASSIGNMENT_STATUS.GRADED);
-
-    return { id: docRef.id, ...gradeDoc };
+      tutorId,
+      studentId
+    });
   } catch (error) {
     console.error("Error creating grade:", error);
     throw error;
@@ -487,33 +573,18 @@ export const createGrade = async (assignmentId, studentId, tutorId, gradeData) =
 };
 
 export const updateGrade = async (gradeId, updates) => {
-  try {
-    const docRef = doc(db, COLLECTIONS.GRADES, gradeId);
-    await updateDoc(docRef, {
-      ...updates,
-      updatedAt: new Date()
-    });
-    return true;
-  } catch (error) {
-    console.error("Error updating grade:", error);
-    throw error;
-  }
+  // This function is kept for compatibility but needs assignmentId
+  // It's better to use updateAssignmentGrade directly
+  console.warn("updateGrade is deprecated, use updateAssignmentGrade instead");
+  throw new Error("Please use updateAssignmentGrade with assignmentId instead");
 };
 
 export const getGrade = async (assignmentId, studentId) => {
   try {
-    const q = query(
-      collection(db, COLLECTIONS.GRADES),
-      where("assignmentId", "==", assignmentId),
-      where("studentId", "==", studentId)
-    );
-    const querySnapshot = await getDocs(q);
-
-    if (!querySnapshot.empty) {
-      const gradeDoc = querySnapshot.docs[0];
-      return { id: gradeDoc.id, ...gradeDoc.data() };
+    const assignment = await getAssignmentWithAnswer(assignmentId);
+    if (assignment && assignment.grade && assignment.studentId === studentId) {
+      return assignment.grade;
     }
-
     return null;
   } catch (error) {
     console.error("Error getting grade:", error);
@@ -523,12 +594,17 @@ export const getGrade = async (assignmentId, studentId) => {
 
 export const getAssignmentGrades = async (assignmentId) => {
   try {
-    const q = query(
-      collection(db, COLLECTIONS.GRADES),
-      where("assignmentId", "==", assignmentId)
-    );
-    const querySnapshot = await getDocs(q);
-    return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const assignment = await getAssignmentWithAnswer(assignmentId);
+    if (assignment && assignment.grade) {
+      return [{
+        id: assignmentId,
+        assignmentId,
+        studentId: assignment.studentId,
+        tutorId: assignment.tutorId,
+        ...assignment.grade
+      }];
+    }
+    return [];
   } catch (error) {
     console.error("Error getting assignment grades:", error);
     throw error;
